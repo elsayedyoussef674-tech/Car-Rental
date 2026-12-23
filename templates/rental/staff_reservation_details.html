@@ -250,8 +250,13 @@
           </form>
           <p class="notice">Records actual pickup time and assigns you as the pickup employee.</p>
         {% elif reservation.status == "In Progress" %}
-          <a href="{% url 'return_rental' reservation.reservation_id %}" class="btn btn-primary btn-block">Return Car</a>
-          <p class="notice">Complete the return inspection and record any additional charges.</p>
+          {% if rental and rental.return_condition %}
+            <a href="{% url 'return_settlement' reservation.reservation_id %}" class="btn btn-primary btn-block">Continue Return Settlement</a>
+            <p class="notice">The inspection is saved. Settle the balance to finalize the return.</p>
+          {% else %}
+            <a href="{% url 'return_rental' reservation.reservation_id %}" class="btn btn-primary btn-block">Return Car</a>
+            <p class="notice">Complete the return inspection and record any additional charges.</p>
+          {% endif %}
         {% else %}
           <p class="notice" style="margin-top: 0;">No pickup or return actions available for {{ reservation.status }} reservations.</p>
         {% endif %}
