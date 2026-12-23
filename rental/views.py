@@ -121,6 +121,35 @@ def get_reservation_financial_summary(reservation):
     }
 
 
+def finalize_return_if_settled(reservation, employee):
+    """Complete the physical return only after every amount is paid."""
+
+    rental = Rental.objects.select_for_update().filter(reservation=reservation).first()
+    if (
+        reservation.status != "In Progress"
+        or rental is None
+        or not rental.return_condition
+        or rental.actual_return_date is not None
+    ):
+        return False
+
+    summary = get_reservation_financial_summary(reservation)
+    if summary["remaining_amount"] > 0:
+        return False
+
+    car = get_object_or_404(Car.objects.select_for_update(), car_id=reservation.car_id)
+    rental.actual_return_date = timezone.now()
+    rental.return_employee = employee
+    rental.save(update_fields=["actual_return_date", "return_employee"])
+
+    car.office_id = reservation.return_office_id
+    car.save(update_fields=["office"])
+
+    reservation.status = "Completed"
+    reservation.save(update_fields=["status"])
+    return True
+
+
 def has_reservation_conflict(
     car, pickup_date, return_date, exclude_reservation_id=None
 ):
@@ -1225,12 +1254,10 @@ def record_payment(request, reservation_id):
             payment_status=payment_status,
         )
 
-        # Complete a returned reservation once its full balance is paid.
-        if payment_status == "Completed" and reservation.status == "Returned":
-            updated_summary = get_reservation_financial_summary(reservation)
-            if updated_summary["remaining_amount"] <= 0:
-                reservation.status = "Completed"
-                reservation.save(update_fields=["status"])
+        # Finalize a pending return only after the full balance is paid.
+        return_completed = False
+        if payment_status == "Completed":
+            return_completed = finalize_return_if_settled(reservation, request.user)
 
     if payment_status == "Pending":
 
@@ -1241,7 +1268,19 @@ def record_payment(request, reservation_id):
 
     else:
 
-        messages.success(request, "Payment recorded successfully.")
+        if return_completed:
+            messages.success(request, "Final payment recorded. The car return is now completed.")
+        else:
+            messages.success(request, "Payment recorded successfully.")
+
+    if request.user.role != "Customer":
+        pending_return = Rental.objects.filter(
+            reservation_id=reservation_id,
+            return_condition__isnull=False,
+        ).exclude(return_condition="").exists()
+        current_reservation = Reservation.objects.filter(reservation_id=reservation_id).first()
+        if pending_return and current_reservation and current_reservation.status == "In Progress":
+            return redirect("return_settlement", reservation_id=reservation_id)
 
     return reservation_details_redirect(request, reservation_id)
 
@@ -1318,18 +1357,21 @@ def confirm_payment(request, payment_id):
 
         payment.save(update_fields=["payment_status"])
 
-        # Complete a returned reservation once its full balance is paid.
-        if reservation.status == "Returned":
-            updated_summary = get_reservation_financial_summary(reservation)
-            if updated_summary["remaining_amount"] <= 0:
-                reservation.status = "Completed"
-                reservation.save(update_fields=["status"])
+        # A confirmed online payment may settle the pending return.
+        return_completed = finalize_return_if_settled(reservation, request.user)
 
-    messages.success(request, "Payment confirmed successfully.")
+    if return_completed:
+        messages.success(request, "Online payment confirmed. The car return is now completed.")
+    else:
+        messages.success(request, "Payment confirmed successfully.")
 
-    return redirect(
-        "staff_reservation_details", reservation_id=reservation.reservation_id
-    )
+    pending_return = Rental.objects.filter(
+        reservation=reservation, return_condition__isnull=False
+    ).exclude(return_condition="").exists()
+    if reservation.status == "In Progress" and pending_return:
+        return redirect("return_settlement", reservation_id=reservation.reservation_id)
+
+    return redirect("staff_reservation_details", reservation_id=reservation.reservation_id)
 
 
 # ============================================================
@@ -1446,121 +1488,94 @@ def start_rental(request, reservation_id):
 @role_required(["Employee"])
 @require_http_methods(["GET", "POST"])
 def return_rental(request, reservation_id):
-    """
-    Display the car return form (GET).
-    Record the actual car return (POST).
-    """
+    """Record return inspection details; keep rental In Progress until settled."""
 
-    # ========================================================
-    # GET: DISPLAY RETURN FORM
-    # ========================================================
+    reservation = get_object_or_404(
+        Reservation.objects.select_related("car", "return_office", "customer"),
+        reservation_id=reservation_id,
+    )
+    if reservation.status != "In Progress":
+        messages.error(request, "This reservation is not currently in progress.")
+        return staff_redirect(request)
+
+    rental = get_object_or_404(Rental, reservation=reservation)
+    if rental.actual_return_date is not None:
+        messages.info(request, "This car return has already been completed.")
+        return staff_redirect(request)
+    if rental.return_condition:
+        return redirect("return_settlement", reservation_id=reservation_id)
 
     if request.method == "GET":
-
-        reservation = get_object_or_404(
-            Reservation.objects.select_related("car", "return_office", "customer"),
-            reservation_id=reservation_id,
-        )
-
-        if reservation.status != "In Progress":
-            messages.error(request, "This reservation is not currently in progress.")
-            return staff_redirect(request)
-
-        rental = get_object_or_404(Rental, reservation=reservation)
-
-        if rental.actual_return_date is not None:
-            messages.error(request, "This car has already been returned.")
-            return staff_redirect(request)
-
-        return render(
-            request,
-            "rental/return_rental.html",
-            {
-                "reservation": reservation,
-                "rental": rental,
-            },
-        )
-
-    # ========================================================
-    # POST: PROCESS CAR RETURN
-    # ========================================================
+        return render(request, "rental/return_rental.html", {
+            "reservation": reservation, "rental": rental,
+        })
 
     return_condition = request.POST.get("return_condition", "").strip()
-
     additional_charges_input = request.POST.get("additional_charges", "0").strip()
+    if not return_condition or len(return_condition) > 200:
+        messages.error(request, "Enter a return condition of up to 200 characters.")
+        return redirect("return_rental", reservation_id=reservation_id)
 
-    # Validate additional charges
     try:
         additional_charges = Decimal(additional_charges_input)
     except (InvalidOperation, TypeError):
         messages.error(request, "Invalid additional charges.")
-        return staff_redirect(request)
+        return redirect("return_rental", reservation_id=reservation_id)
 
     if not additional_charges.is_finite() or additional_charges < 0:
         messages.error(request, "Additional charges cannot be negative.")
-        return staff_redirect(request)
+        return redirect("return_rental", reservation_id=reservation_id)
 
-    # Validate return condition
-    if not return_condition:
-        messages.error(request, "Please enter the car return condition.")
-        return staff_redirect(request)
-
-    # Process return atomically
     with transaction.atomic():
-
         reservation = get_object_or_404(
             Reservation.objects.select_for_update(), reservation_id=reservation_id
         )
-
         rental = get_object_or_404(
             Rental.objects.select_for_update(), reservation=reservation
         )
-
-        car = get_object_or_404(
-            Car.objects.select_for_update(), car_id=reservation.car_id
-        )
-
-        if reservation.status != "In Progress":
-            messages.error(request, "This reservation is not currently in progress.")
+        if reservation.status != "In Progress" or rental.actual_return_date is not None:
+            messages.error(request, "This reservation cannot be returned.")
             return staff_redirect(request)
+        if rental.return_condition:
+            return redirect("return_settlement", reservation_id=reservation_id)
 
-        if rental.actual_return_date is not None:
-            messages.error(request, "This car has already been returned.")
-            return staff_redirect(request)
-
-        # Record actual return information
-        rental.actual_return_date = timezone.now()
-        rental.return_employee = request.user
         rental.return_condition = return_condition
         rental.additional_charges = additional_charges
+        rental.save(update_fields=["return_condition", "additional_charges"])
 
-        rental.save(
-            update_fields=[
-                "actual_return_date",
-                "return_employee",
-                "return_condition",
-                "additional_charges",
-            ]
-        )
+    messages.success(
+        request,
+        "Return inspection saved. Settle the remaining balance to complete the return.",
+    )
+    return redirect("return_settlement", reservation_id=reservation_id)
 
-        # Mark the reservation as Returned first.
-        # It becomes Completed only when the full amount is paid.
-        financial_summary = get_reservation_financial_summary(reservation)
 
-        reservation.status = (
-            "Completed"
-            if financial_summary["remaining_amount"] <= 0
-            else "Returned"
-        )
-        reservation.save(update_fields=["status"])
+@role_required(["Employee"])
+def return_settlement(request, reservation_id):
+    """Display payment history and outstanding balance for a pending return."""
 
-        # Move car to its return office
-        car.office_id = reservation.return_office_id
-        car.save(update_fields=["office"])
+    reservation = get_object_or_404(
+        Reservation.objects.select_related(
+            "customer", "car", "pickup_office", "return_office"
+        ),
+        reservation_id=reservation_id,
+    )
+    rental = get_object_or_404(
+        Rental.objects.select_related("pickup_employee", "return_employee"),
+        reservation=reservation,
+    )
+    if reservation.status == "Completed":
+        messages.info(request, "This return has already been completed.")
+        return redirect("staff_reservation_details", reservation_id=reservation_id)
+    if reservation.status != "In Progress" or not rental.return_condition:
+        messages.error(request, "Complete the return inspection first.")
+        return staff_redirect(request)
 
-    messages.success(request, "Car returned successfully.")
-
-    return staff_redirect(request)
+    payments = reservation.payments.all().order_by("-payment_date")
+    summary = get_reservation_financial_summary(reservation)
+    return render(request, "rental/return_settlement.html", {
+        "reservation": reservation, "rental": rental, "payments": payments, **summary,
+    })
 
 
 # ============================================================
