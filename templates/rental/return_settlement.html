@@ -74,6 +74,12 @@
       <div class="card-header"><h2>Settle Outstanding Balance</h2><p>Record a Cash or Card payment. Partial payments are allowed.</p></div>
       <form method="POST" action="{% url 'record_payment' reservation.reservation_id %}">
         {% csrf_token %}
+        <input type="hidden" name="settle_full_balance" value="1">
+        <div class="summary-row total">
+          <span>Amount to Collect Now</span>
+          <strong>EGP {{ remaining_amount|floatformat:2 }}</strong>
+        </div>
+        <p class="notice">The remaining reservation balance and all additional return charges are combined automatically. The full amount must be paid in one transaction.</p>
         <div class="form-group">
           <label for="payment_method">Payment Method</label>
           <select id="payment_method" name="payment_method" class="form-control" required>
@@ -81,11 +87,7 @@
             <option value="Card">Card</option>
           </select>
         </div>
-        <div class="form-group">
-          <label for="amount">Payment Amount (EGP)</label>
-          <input type="number" id="amount" name="amount" class="form-control" min="0.01" max="{{ remaining_amount }}" step="0.01" value="{{ remaining_amount }}" required>
-        </div>
-        <button type="submit" class="btn btn-primary btn-block">Record Payment</button>
+        <button type="submit" class="btn btn-primary btn-block">Collect Full Balance & Complete Return</button>
       </form>
     </div>
     {% else %}
