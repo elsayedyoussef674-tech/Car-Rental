@@ -196,6 +196,12 @@ urlpatterns = [
     ),
 
     path(
+        "return-settlement/<int:reservation_id>/",
+        views.return_settlement,
+        name="return_settlement"
+    ),
+
+    path(
         "employee-payments/",
         views.employee_payments,
         name="employee_payments"
