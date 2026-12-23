@@ -1214,6 +1214,33 @@ def record_payment(request, reservation_id):
             "Pending" if payment_method == CUSTOMER_PAYMENT_METHOD else "Completed"
         )
 
+        # Pending online requests reserve part of the unpaid balance.
+        # This prevents customers from creating requests whose combined
+        # value exceeds the reservation's remaining amount.
+        if payment_status == "Pending":
+            pending_online_total = sum(
+                (
+                    pending.amount
+                    for pending in Payment.objects.filter(
+                        reservation=reservation,
+                        payment_method=CUSTOMER_PAYMENT_METHOD,
+                        payment_status="Pending",
+                    )
+                ),
+                Decimal("0.00"),
+            )
+
+            available_for_request = remaining_amount - pending_online_total
+
+            if amount > available_for_request:
+                messages.error(
+                    request,
+                    "Your pending online payment requests already reserve "
+                    f"{pending_online_total}. You can request up to "
+                    f"{max(available_for_request, Decimal('0.00'))} more.",
+                )
+                return reservation_details_redirect(request, reservation_id)
+
         Payment.objects.create(
             reservation=reservation,
             amount=amount,
