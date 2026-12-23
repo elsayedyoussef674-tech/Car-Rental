@@ -1543,6 +1543,14 @@ def return_rental(request, reservation_id):
         rental.additional_charges = additional_charges
         rental.save(update_fields=["return_condition", "additional_charges"])
 
+        # If the reservation was already fully paid and there are no extra
+        # charges, the return can be finalized immediately after inspection.
+        return_completed = finalize_return_if_settled(reservation, request.user)
+
+    if return_completed:
+        messages.success(request, "The balance is settled and the car return is completed.")
+        return redirect("staff_reservation_details", reservation_id=reservation_id)
+
     messages.success(
         request,
         "Return inspection saved. Settle the remaining balance to complete the return.",
