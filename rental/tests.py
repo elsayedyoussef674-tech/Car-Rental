@@ -188,18 +188,26 @@ class RentalWorkflowAndAnalyticsTests(TestCase):
         rental = Rental.objects.get(reservation=res)
         self.assertEqual(rental.pickup_employee_id, self.employee.user_id)
 
-        # Return rental with additional charges; car moves to return_office (office_b)
-        self.client.post(
+        # Save return inspection first; do not finalize before full settlement.
+        return_resp = self.client.post(
             reverse("return_rental", args=[res.reservation_id]),
             {"return_condition": "Clean, minor scratch", "additional_charges": "250.00"},
         )
+        self.assertRedirects(return_resp, reverse("return_settlement", args=[res.reservation_id]))
         res.refresh_from_db()
         rental.refresh_from_db()
         self.car1.refresh_from_db()
-        self.assertEqual(res.status, "Returned")
-        self.assertEqual(rental.return_employee_id, self.employee.user_id)
+        self.assertEqual(res.status, "In Progress")
+        self.assertIsNone(rental.actual_return_date)
+        self.assertIsNone(rental.return_employee_id)
+        self.assertEqual(rental.return_condition, "Clean, minor scratch")
         self.assertEqual(rental.additional_charges, Decimal("250.00"))
-        self.assertEqual(self.car1.office_id, self.office_b.office_id)
+        self.assertEqual(self.car1.office_id, self.office_a.office_id)
+
+        settlement_page = self.client.get(reverse("return_settlement", args=[res.reservation_id]))
+        self.assertEqual(settlement_page.status_code, 200)
+        self.assertContains(settlement_page, "Previous Payment Transactions")
+        self.assertContains(settlement_page, "250.00")
 
         # 8. Admin Analytics & Reports render with real DB metrics
         self.client.force_login(self.admin)
@@ -215,7 +223,7 @@ class RentalWorkflowAndAnalyticsTests(TestCase):
             )
             self.assertEqual(r_resp.status_code, 200)
 
-        # 9. Paying the final outstanding balance completes the returned reservation
+        # 9. Paying the final outstanding balance finalizes the car return
         self.client.force_login(self.employee)
         final_payment_resp = self.client.post(
             reverse("record_payment", args=[res.reservation_id]),
@@ -226,7 +234,12 @@ class RentalWorkflowAndAnalyticsTests(TestCase):
             reverse("staff_reservation_details", args=[res.reservation_id]),
         )
         res.refresh_from_db()
+        rental.refresh_from_db()
+        self.car1.refresh_from_db()
         self.assertEqual(res.status, "Completed")
+        self.assertIsNotNone(rental.actual_return_date)
+        self.assertEqual(rental.return_employee_id, self.employee.user_id)
+        self.assertEqual(self.car1.office_id, self.office_b.office_id)
 
         # Outstanding payments should be zero after the final payment.
         self.client.force_login(self.admin)
