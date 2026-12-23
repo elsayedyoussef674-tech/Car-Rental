@@ -1525,8 +1525,15 @@ def return_rental(request, reservation_id):
             ]
         )
 
-        # Complete reservation
-        reservation.status = "Completed"
+        # Mark the reservation as Returned first.
+        # It becomes Completed only when the full amount is paid.
+        financial_summary = get_reservation_financial_summary(reservation)
+
+        reservation.status = (
+            "Completed"
+            if financial_summary["remaining_amount"] <= 0
+            else "Returned"
+        )
         reservation.save(update_fields=["status"])
 
         # Move car to its return office
