@@ -174,7 +174,7 @@ class RentalWorkflowAndAnalyticsTests(TestCase):
         res.refresh_from_db()
         rental.refresh_from_db()
         self.car1.refresh_from_db()
-        self.assertEqual(res.status, "Completed")
+        self.assertEqual(res.status, "Returned")
         self.assertEqual(rental.return_employee_id, self.employee.user_id)
         self.assertEqual(rental.additional_charges, Decimal("250.00"))
         self.assertEqual(self.car1.office_id, self.office_b.office_id)
@@ -192,6 +192,24 @@ class RentalWorkflowAndAnalyticsTests(TestCase):
                 {"report": report, "customer_id": self.customer.user_id},
             )
             self.assertEqual(r_resp.status_code, 200)
+
+        # 9. Paying the final outstanding balance completes the returned reservation
+        self.client.force_login(self.employee)
+        final_payment_resp = self.client.post(
+            reverse("record_payment", args=[res.reservation_id]),
+            {"payment_method": "Cash", "amount": "250.00"},
+        )
+        self.assertRedirects(
+            final_payment_resp,
+            reverse("staff_reservation_details", args=[res.reservation_id]),
+        )
+        res.refresh_from_db()
+        self.assertEqual(res.status, "Completed")
+
+        # Outstanding payments should be zero after the final payment.
+        self.client.force_login(self.admin)
+        updated_dash = self.client.get(reverse("admin_dashboard"))
+        self.assertEqual(updated_dash.context["outstanding_payments"], Decimal("0.00"))
 
     def test_all_pages_render_and_browse_cars_filters(self):
         # Customer browse filters & dashboards
