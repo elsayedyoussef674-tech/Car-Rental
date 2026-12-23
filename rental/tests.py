@@ -117,6 +117,28 @@ class RentalWorkflowAndAnalyticsTests(TestCase):
         online_payment = Payment.objects.get(reservation=res)
         self.assertEqual(online_payment.payment_status, "Pending")
 
+        # A second pending request cannot reserve more than the remaining balance.
+        excess_pending_resp = self.client.post(
+            reverse("record_payment", args=[res.reservation_id]),
+            {"payment_method": "Online", "amount": "5001.00"},
+        )
+        self.assertRedirects(
+            excess_pending_resp,
+            reverse("reservation_details", args=[res.reservation_id]),
+        )
+        self.assertEqual(Payment.objects.filter(reservation=res).count(), 1)
+
+        # A second request within the unreserved balance is allowed.
+        valid_pending_resp = self.client.post(
+            reverse("record_payment", args=[res.reservation_id]),
+            {"payment_method": "Online", "amount": "5000.00"},
+        )
+        self.assertRedirects(
+            valid_pending_resp,
+            reverse("reservation_details", args=[res.reservation_id]),
+        )
+        self.assertEqual(Payment.objects.filter(reservation=res).count(), 2)
+
         # 4. Employees can confirm pending requests
         self.client.force_login(self.employee)
         self.client.post(reverse("confirm_reservation", args=[res.reservation_id]))
