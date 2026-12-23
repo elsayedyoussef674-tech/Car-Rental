@@ -868,9 +868,9 @@ def create_reservation(request, car_id):
             return redirect("create_reservation", car_id=car_id)
 
         # Validate dates
-        if pickup_date <= timezone.now():
+        if pickup_date.date() < timezone.localdate():
 
-            messages.error(request, "Pickup date must be in the future.")
+            messages.error(request, "Pickup date cannot be in the past.")
 
             return redirect("create_reservation", car_id=car_id)
 
