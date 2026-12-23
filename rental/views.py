@@ -811,7 +811,8 @@ def create_reservation(request, car_id):
     """
     Create a new reservation.
 
-    Customer selects pickup and return dates and offices.
+    Customer selects pickup and return dates and a return office.
+    Pickup office is always taken from the car's current office.
     Customer ID is taken from the logged-in user.
     Reservation starts as Pending.
     Total cost is calculated by the system.
@@ -835,15 +836,12 @@ def create_reservation(request, car_id):
 
         return_date_input = request.POST.get("return_date")
 
-        pickup_office_id = request.POST.get("pickup_office")
-
         return_office_id = request.POST.get("return_office")
 
         if not all(
             [
                 pickup_date_input,
                 return_date_input,
-                pickup_office_id,
                 return_office_id,
             ]
         ):
@@ -882,19 +880,8 @@ def create_reservation(request, car_id):
 
             return redirect("create_reservation", car_id=car_id)
 
-        # Validate offices
-        pickup_office = get_object_or_404(Office, office_id=pickup_office_id)
-
+        # Validate the customer-selected return office.
         return_office = get_object_or_404(Office, office_id=return_office_id)
-
-        # Check current office
-        if pickup_office.office_id != car.office_id:
-
-            messages.error(
-                request, "This car must be picked up from its current office."
-            )
-
-            return redirect("car_details", car_id=car_id)
 
         with transaction.atomic():
 
@@ -911,17 +898,7 @@ def create_reservation(request, car_id):
 
                 return redirect("car_details", car_id=car_id)
 
-            # Recheck office
-            if locked_car.office_id != pickup_office.office_id:
-
-                messages.error(
-                    request,
-                    "The car's current office has changed. "
-                    "Please refresh and try again.",
-                )
-
-                return redirect("car_details", car_id=car_id)
-
+            # Pickup office is always taken from the car's current office.
             # Check reservation conflicts
             if has_reservation_conflict(locked_car, pickup_date, return_date):
 
@@ -944,7 +921,7 @@ def create_reservation(request, car_id):
             reservation = Reservation.objects.create(
                 customer=request.user,
                 car=locked_car,
-                pickup_office=pickup_office,
+                pickup_office_id=locked_car.office_id,
                 return_office=return_office,
                 pickup_date=pickup_date,
                 return_date=return_date,
