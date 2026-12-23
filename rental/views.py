@@ -1156,6 +1156,10 @@ def record_payment(request, reservation_id):
         reservation = get_object_or_404(Reservation, reservation_id=reservation_id)
 
     payment_method = request.POST.get("payment_method")
+    settle_full_balance = (
+        request.user.role == "Employee"
+        and request.POST.get("settle_full_balance") == "1"
+    )
     amount_input = request.POST.get("amount", "").strip()
 
     # Validate payment method
@@ -1172,17 +1176,18 @@ def record_payment(request, reservation_id):
             messages.error(request, "Invalid payment method.")
             return redirect("staff_reservation_details", reservation_id=reservation_id)
 
-    # Validate amount
-    try:
-        amount = Decimal(amount_input)
+    # A return settlement always collects the complete outstanding balance.
+    # The amount is calculated on the server, including return additional charges.
+    if not settle_full_balance:
+        try:
+            amount = Decimal(amount_input)
+        except (InvalidOperation, TypeError):
+            messages.error(request, "Please enter a valid payment amount.")
+            return reservation_details_redirect(request, reservation_id)
 
-    except (InvalidOperation, TypeError):
-        messages.error(request, "Please enter a valid payment amount.")
-        return reservation_details_redirect(request, reservation_id)
-
-    if not amount.is_finite() or amount <= 0:
-        messages.error(request, "Payment amount must be greater than zero.")
-        return reservation_details_redirect(request, reservation_id)
+        if not amount.is_finite() or amount <= 0:
+            messages.error(request, "Payment amount must be greater than zero.")
+            return reservation_details_redirect(request, reservation_id)
 
     with transaction.atomic():
 
@@ -1208,6 +1213,19 @@ def record_payment(request, reservation_id):
         financial_summary = get_reservation_financial_summary(reservation)
 
         remaining_amount = financial_summary["remaining_amount"]
+
+        if settle_full_balance:
+            rental = Rental.objects.filter(reservation=reservation).first()
+            if (
+                request.user.role != "Employee"
+                or reservation.status != "In Progress"
+                or rental is None
+                or not rental.return_condition
+            ):
+                messages.error(request, "A completed return inspection is required to settle this balance.")
+                return reservation_details_redirect(request, reservation_id)
+
+            amount = remaining_amount
 
         if remaining_amount <= 0 or amount > remaining_amount:
             messages.error(
