@@ -1,0 +1,99 @@
+{% extends "base_dashboard.html" %}
+
+{% block title %}Return Settlement | Reservation #{{ reservation.reservation_id }}{% endblock %}
+
+{% block extra_css %}
+<style>
+  .settlement-grid { display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 24px; align-items: start; }
+  .summary-row { display: flex; justify-content: space-between; gap: 15px; padding: 12px 0; border-bottom: 1px solid var(--border-subtle); color: var(--text-secondary); }
+  .summary-row strong { color: var(--text-main); text-align: right; }
+  .summary-row.total strong { color: var(--gold-light); font-size: 18px; }
+  .notice { color: var(--text-secondary); font-size: 13px; line-height: 1.7; }
+  @media (max-width: 850px) { .settlement-grid { grid-template-columns: 1fr; } }
+</style>
+{% endblock %}
+
+{% block dashboard_content %}
+<a href="{% url 'staff_reservation_details' reservation.reservation_id %}" class="back-link">← Back to Reservation</a>
+<div class="page-header">
+  <div>
+    <h1>Return <span>Settlement</span></h1>
+    <p>Reservation #{{ reservation.reservation_id }} · Complete all outstanding payments before finalizing the car return.</p>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header"><h2>Return Inspection</h2></div>
+  <div class="info-grid">
+    <div class="info-item"><span class="info-label">Customer</span><span class="info-value">{{ reservation.customer.full_name }}</span></div>
+    <div class="info-item"><span class="info-label">Vehicle</span><span class="info-value">{{ reservation.car.brand }} {{ reservation.car.model }} · {{ reservation.car.plate_number }}</span></div>
+    <div class="info-item"><span class="info-label">Return Office</span><span class="info-value">{{ reservation.return_office.office_name }}</span></div>
+    <div class="info-item"><span class="info-label">Return Condition</span><span class="info-value">{{ rental.return_condition }}</span></div>
+    <div class="info-item"><span class="info-label">Additional Charges</span><span class="info-value">EGP {{ additional_charges|floatformat:2 }}</span></div>
+  </div>
+  <p class="notice">The reservation remains In Progress and the car remains assigned to its current office until the balance reaches zero.</p>
+</div>
+
+<div class="settlement-grid">
+  <div class="card">
+    <div class="card-header"><h2>Previous Payment Transactions</h2></div>
+    {% if payments %}
+    <div class="table-container" style="border: none;">
+      <table class="data-table" style="min-width: 560px;">
+        <thead><tr><th>Payment ID</th><th>Date</th><th>Method</th><th>Amount</th><th>Status</th></tr></thead>
+        <tbody>
+          {% for payment in payments %}
+          <tr>
+            <td>#{{ payment.payment_id }}</td>
+            <td>{{ payment.payment_date|date:"d M Y, h:i A" }}</td>
+            <td>{{ payment.payment_method }}</td>
+            <td>EGP {{ payment.amount|floatformat:2 }}</td>
+            <td>{{ payment.payment_status }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="empty-state"><p>No previous payments have been recorded.</p></div>
+    {% endif %}
+  </div>
+
+  <div>
+    <div class="card">
+      <div class="card-header"><h2>Financial Summary</h2></div>
+      <div class="summary-row"><span>Reservation Cost</span><strong>EGP {{ reservation.total_cost|floatformat:2 }}</strong></div>
+      <div class="summary-row"><span>Additional Charges</span><strong>EGP {{ additional_charges|floatformat:2 }}</strong></div>
+      <div class="summary-row total"><span>Total Due</span><strong>EGP {{ total_due|floatformat:2 }}</strong></div>
+      <div class="summary-row"><span>Total Successfully Paid</span><strong>EGP {{ total_paid|floatformat:2 }}</strong></div>
+      <div class="summary-row" style="border-bottom: none;"><span>Remaining Balance</span><strong>EGP {{ remaining_amount|floatformat:2 }}</strong></div>
+    </div>
+
+    {% if remaining_amount > 0 %}
+    <div class="card">
+      <div class="card-header"><h2>Settle Outstanding Balance</h2><p>Record a Cash or Card payment. Partial payments are allowed.</p></div>
+      <form method="POST" action="{% url 'record_payment' reservation.reservation_id %}">
+        {% csrf_token %}
+        <div class="form-group">
+          <label for="payment_method">Payment Method</label>
+          <select id="payment_method" name="payment_method" class="form-control" required>
+            <option value="Cash">Cash</option>
+            <option value="Card">Card</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="amount">Payment Amount (EGP)</label>
+          <input type="number" id="amount" name="amount" class="form-control" min="0.01" max="{{ remaining_amount }}" step="0.01" value="{{ remaining_amount }}" required>
+        </div>
+        <button type="submit" class="btn btn-primary btn-block">Record Payment</button>
+      </form>
+    </div>
+    {% else %}
+    <div class="card">
+      <h2>Balance Settled</h2>
+      <p class="notice">The full balance has been paid. The return can now be finalized.</p>
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
