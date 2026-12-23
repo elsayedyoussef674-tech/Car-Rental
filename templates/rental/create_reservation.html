@@ -148,14 +148,14 @@
     const errorBox = document.getElementById("reservationClientError");
     const dailyRate = Number("{{ car.daily_rate }}");
 
-    const tomorrow = new Date();
-    tomorrow.setDate(tomorrow.getDate() + 1);
+    const today = new Date();
     const minDate = [
-      tomorrow.getFullYear(),
-      String(tomorrow.getMonth() + 1).padStart(2, "0"),
-      String(tomorrow.getDate()).padStart(2, "0")
+      today.getFullYear(),
+      String(today.getMonth() + 1).padStart(2, "0"),
+      String(today.getDate()).padStart(2, "0")
     ].join("-");
 
+    // Same-day pickup is allowed; return must be after pickup.
     pickupInput.min = minDate;
     returnInput.min = minDate;
 
