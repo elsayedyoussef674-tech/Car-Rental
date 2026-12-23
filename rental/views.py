@@ -1221,6 +1221,13 @@ def record_payment(request, reservation_id):
             payment_status=payment_status,
         )
 
+        # Complete a returned reservation once its full balance is paid.
+        if payment_status == "Completed" and reservation.status == "Returned":
+            updated_summary = get_reservation_financial_summary(reservation)
+            if updated_summary["remaining_amount"] <= 0:
+                reservation.status = "Completed"
+                reservation.save(update_fields=["status"])
+
     if payment_status == "Pending":
 
         messages.success(
@@ -1306,6 +1313,13 @@ def confirm_payment(request, payment_id):
         payment.payment_status = "Completed"
 
         payment.save(update_fields=["payment_status"])
+
+        # Complete a returned reservation once its full balance is paid.
+        if reservation.status == "Returned":
+            updated_summary = get_reservation_financial_summary(reservation)
+            if updated_summary["remaining_amount"] <= 0:
+                reservation.status = "Completed"
+                reservation.save(update_fields=["status"])
 
     messages.success(request, "Payment confirmed successfully.")
 
