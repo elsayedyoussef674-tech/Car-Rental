@@ -66,7 +66,6 @@ class Reservation(models.Model):
         ("Confirmed", "Confirmed"),
         ("Cancelled", "Cancelled"),
         ("In Progress", "In Progress"),
-        ("Returned", "Returned"),
         ("Completed", "Completed"),
     ]
 
